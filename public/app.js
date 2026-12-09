@@ -242,7 +242,7 @@ const IC_MENU = {
 };
 const MENU = [
   ['', [['/', 'Dashboard', 'casa']]],
-  ['Clientes', [['/aprovacoes', 'Aprovações', 'check', 'aprov'], ['/solicitacoes', 'Solicitações', 'balao', 'sol'], ['/demandas', 'Demandas e reuniões', 'lista'], ['/primeiros-passos', 'Primeiros passos', 'foguete'], ['/clientes', 'Clientes', 'pessoas']]],
+  ['Clientes', [['/aprovacoes', 'Aprovações', 'check', 'aprov'], ['/solicitacoes', 'Solicitações', 'balao', 'sol'], ['/demandas', 'Demandas e reuniões', 'lista'], ['/primeiros-passos', 'Primeiros passos', 'foguete'], ['/clientes', 'Clientes', 'pessoas'], ['/leads', 'CRM dos clientes', 'funil']]],
   ['Conteúdo e mídia', [['/redes', 'Redes sociais', 'cal'], ['/campanhas', 'Campanhas', 'grafico']]],
   ['Comercial', [['/crm', 'CRM de propostas', 'funil'], ['/propostas', 'Propostas', 'doc'], ['/contratos', 'Contratos', 'caneta']]],
   ['Financeiro', [['/cobrancas', 'Cobranças', 'cifrao'], ['/notas', 'Notas fiscais', 'nota']]],
@@ -259,6 +259,7 @@ function Painel({ perfil, rota }) {
   let pag;
   if (rota === '/') pag = html`<${Dashboard} perfil=${perfil} />`;
   else if (rota === '/crm') pag = html`<${CRM} />`;
+  else if (rota === '/leads') pag = html`<${CrmClientes} perfil=${perfil} />`;
   else if (rota === '/clientes') pag = html`<${Clientes} perfil=${perfil} />`;
   else if (rota === '/propostas') pag = html`<${Propostas} />`;
   else if (rota.startsWith('/propostas/')) pag = html`<${EditorProposta} key=${rota} id=${rota.split('/')[2]} />`;
@@ -1297,6 +1298,235 @@ function Equipe({ perfil }) {
     ${ed && html`<${FormModal} titulo="Editar acesso" inicial=${ed} onSalvar=${salvar} onFechar=${() => setEd(null)} campos=${[{ n: 'nome', l: 'Nome' }, { n: 'papel', l: 'Tipo', tipo: 'sel', vazio: false, op: Object.entries(PAPEIS) }, { n: 'cliente_id', l: 'Cliente vinculado (só para tipo Cliente)', tipo: 'sel', op: opClientes(clientes) }]} />`}`;
 }
 
+// ---------- CRM de leads dos clientes (kanban por cliente)
+const TIPO_ETAPA = [['aberta', 'Em andamento'], ['ganho', 'Ganho (fechado)'], ['perdido', 'Perdido']];
+const so = t => String(t || '').replace(/\D/g, '');
+const linkWa = t => { let n = so(t); if (!n) return null; if (n.length <= 11) n = '55' + n; return 'https://wa.me/' + n; };
+const haQuanto = ts => { const m = Math.floor((Date.now() - new Date(ts)) / 60000); if (m < 60) return m <= 1 ? 'agora' : 'há ' + m + ' min'; const h = Math.floor(m / 60); if (h < 24) return 'há ' + h + ' h'; const d = Math.floor(h / 24); return d === 1 ? 'ontem' : 'há ' + d + ' dias'; };
+const crmIni = n => String(n || '?').split(/\s+/).filter(Boolean).slice(0, 2).map(p => p[0].toUpperCase()).join('');
+
+function CrmLeads({ cli, agencia, perfil }) {
+  const cid = cli.id;
+  const [et, setEt] = useState(null); const [leads, setLeads] = useState([]); const [eq, setEq] = useState([]);
+  const [busca, setBusca] = useState(''); const [fResp, setFResp] = useState(''); const [fOrig, setFOrig] = useState('');
+  const [aberto, setAberto] = useState(null); const [novo, setNovo] = useState(false); const [cfg, setCfg] = useState(false);
+  const [arrastando, setArrastando] = useState(null); const [sobre, setSobre] = useState(null);
+  const carregar = async () => {
+    const [e, l, q] = await Promise.all([
+      sb.from('crm_etapas').select('*').eq('cliente_id', cid).order('ordem').order('criado_em'),
+      sb.from('crm_leads').select('*').eq('cliente_id', cid).order('criado_em', { ascending: false }),
+      sb.rpc('crm_equipe', { c: cid })]);
+    setEt(e.data || []); setLeads(l.data || []); setEq(q.data || []);
+  };
+  useEffect(() => { carregar(); const t = setInterval(carregar, 60000); return () => clearInterval(t); }, [cid]);
+  useEffect(() => { const m = location.hash.match(/lead=([0-9a-f-]{36})/); if (m && leads.length) { const l = leads.find(x => x.id === m[1]); if (l) setAberto(l); } }, [leads.length]);
+  if (!et) return html`<${Carregando} />`;
+  const eu = eq.find(p => p.id === perfil.id);
+  const papel = agencia ? 'agencia' : (eu?.papel || 'gestor');
+  const gestor = papel !== 'executivo';
+  const nomeDe = id => { const p = eq.find(x => x.id === id); return p ? (p.nome || p.login) : null; };
+  const origens = [...new Set(leads.map(l => l.origem).filter(Boolean))];
+  const b = busca.trim().toLowerCase();
+  const vis = leads.filter(l => (!b || [l.nome, l.empresa, l.email, l.telefone, l.interesse].some(v => String(v || '').toLowerCase().includes(b)))
+    && (!fResp || (fResp === 'sem' ? !l.responsavel_id : l.responsavel_id === fResp)) && (!fOrig || l.origem === fOrig));
+  const mover = async (lead, etapa_id) => {
+    if (!etapa_id || lead.etapa_id === etapa_id) return;
+    setLeads(ls => ls.map(x => x.id === lead.id ? { ...x, etapa_id, etapa_em: new Date().toISOString() } : x));
+    if (!ok(await sb.from('crm_leads').update({ etapa_id }).eq('id', lead.id))) carregar();
+  };
+  const abertos = leads.filter(l => et.find(e => e.id === l.etapa_id)?.tipo === 'aberta').length;
+  const mesIni = new Date(); mesIni.setDate(1); mesIni.setHours(0, 0, 0, 0);
+  const doMes = leads.filter(l => new Date(l.criado_em) >= mesIni).length;
+  const ganhos = leads.filter(l => et.find(e => e.id === l.etapa_id)?.tipo === 'ganho');
+  const cor = cli.marca_cor || '#10D885';
+  return html`<div class="crm" style=${'--cli:' + cor}>
+    <div class="crm-topo">
+      <div><h1>Leads</h1><p class="sub">${gestor ? 'Arraste os cards entre as etapas. Novos contatos do site entram sozinhos em "' + (et[0]?.nome || 'Novo lead') + '".' : 'Seus leads. Arraste os cards para atualizar a etapa.'}</p></div>
+      <div class="acoes">
+        <button class="btn" onClick=${carregar}>Atualizar</button>
+        ${gestor && html`<button class="btn" onClick=${() => setCfg(true)}>Configurar</button>`}
+        <button class="btn pri crm-pri" onClick=${() => setNovo(true)}>Novo lead</button></div></div>
+    <div class="crm-kpis">
+      <div><span>Leads no mês</span><b>${doMes}</b></div><div><span>Em andamento</span><b>${abertos}</b></div>
+      <div><span>Fechados</span><b>${ganhos.length}</b></div>
+      ${ganhos.some(l => l.valor) && html`<div><span>Valor fechado</span><b>${brl(ganhos.reduce((s, l) => s + Number(l.valor || 0), 0))}</b></div>`}</div>
+    <div class="crm-filtros">
+      <input type="search" placeholder="Buscar por nome, empresa, e-mail ou telefone" value=${busca} onInput=${e => setBusca(e.target.value)} aria-label="Buscar leads" />
+      ${gestor && eq.length > 0 && html`<select value=${fResp} onChange=${e => setFResp(e.target.value)} aria-label="Filtrar por responsável"><option value="">Todos os responsáveis</option><option value="sem">Sem responsável</option>${eq.map(p => html`<option value=${p.id}>${p.nome || p.login}</option>`)}</select>`}
+      ${origens.length > 1 && html`<select value=${fOrig} onChange=${e => setFOrig(e.target.value)} aria-label="Filtrar por origem"><option value="">Todas as origens</option>${origens.map(o => html`<option>${o}</option>`)}</select>`}
+    </div>
+    ${!et.length ? html`<p class="vazio">Nenhuma etapa cadastrada. ${gestor ? 'Clique em Configurar para criar as etapas.' : ''}</p>` : html`<div class="kanban crm-kanban">${et.map(e => {
+      const itens = vis.filter(l => l.etapa_id === e.id);
+      return html`<section class=${'coluna' + (sobre === e.id ? ' sobre' : '')} aria-label=${e.nome}
+        onDragOver=${ev => { ev.preventDefault(); setSobre(e.id); }} onDragLeave=${() => setSobre(s => s === e.id ? null : s)}
+        onDrop=${ev => { ev.preventDefault(); setSobre(null); const l = leads.find(x => x.id === arrastando); if (l) mover(l, e.id); setArrastando(null); }}>
+        <header><span><i class="crm-bol" style=${'background:' + e.cor}></i>${e.nome}</span><span class="sub">${itens.length}</span></header>
+        ${itens.length ? itens.map(l => html`<article class="kcard crm-card" draggable="true" tabindex="0" style=${'border-left-color:' + e.cor}
+            onDragStart=${() => setArrastando(l.id)} onDragEnd=${() => { setArrastando(null); setSobre(null); }}
+            onClick=${() => setAberto(l)} onKeyDown=${ev => ev.key === 'Enter' && setAberto(l)}>
+          <div class="crm-card-topo"><b>${l.nome}</b>${l.responsavel_id && html`<span class="crm-av" title=${nomeDe(l.responsavel_id) || ''}>${crmIni(nomeDe(l.responsavel_id))}</span>`}</div>
+          ${l.empresa && html`<span class="sub">${l.empresa}</span>`}
+          ${l.interesse && html`<span class="crm-tag">${l.interesse}</span>`}
+          <span class="sub crm-rodape"><span>${l.origem}</span><span>${haQuanto(l.criado_em)}</span></span>
+          <select class="crm-mover" value=${l.etapa_id} onClick=${ev => ev.stopPropagation()} onChange=${ev => mover(l, ev.target.value)} aria-label=${'Mover ' + l.nome + ' para outra etapa'}>${et.map(x => html`<option value=${x.id}>${x.nome}</option>`)}</select>
+        </article>`) : html`<p class="vazio" style="padding:4px">Nenhum lead.</p>`}</section>`;
+    })}</div>`}
+    ${aberto && html`<${LeadDetalhe} lead=${aberto} et=${et} eq=${eq} gestor=${gestor} perfil=${perfil} nomeDe=${nomeDe} onFechar=${() => { setAberto(null); if (location.hash.includes('lead=')) history.replaceState(null, '', location.hash.split('?')[0]); }} onMudou=${carregar} />`}
+    ${novo && html`<${FormModal} titulo="Novo lead" rotulo="Cadastrar" onFechar=${() => setNovo(false)} inicial=${{ origem: 'Cadastro manual' }}
+      campos=${[{ n: 'nome', l: 'Nome', obrig: true }, { n: 'empresa', l: 'Empresa' }, { n: 'telefone', l: 'Telefone / WhatsApp', tipo: 'tel' }, { n: 'email', l: 'E-mail', tipo: 'email' },
+        { n: 'interesse', l: 'Interesse' }, { n: 'origem', l: 'Origem', ph: 'Indicação, telefone, feira…' }, { n: 'mensagem', l: 'Observações', tipo: 'area' },
+        ...(gestor && eq.length ? [{ n: 'responsavel_id', l: 'Responsável', tipo: 'sel', vazio: 'Distribuir automaticamente', op: eq.filter(p => p.ativo !== false).map(p => [p.id, p.nome || p.login]) }] : [])]}
+      onSalvar=${async v => { const r = await sb.from('crm_leads').insert({ cliente_id: cid, nome: v.nome, empresa: v.empresa || null, telefone: v.telefone || null, email: v.email || null, interesse: v.interesse || null, origem: v.origem || 'Cadastro manual', mensagem: v.mensagem || null, responsavel_id: v.responsavel_id || null }); if (!ok(r, 'Lead cadastrado')) return false; carregar(); }} />`}
+    ${cfg && html`<${CrmConfig} cli=${cli} et=${et} eq=${eq} leads=${leads} agencia=${agencia} onFechar=${() => setCfg(false)} onMudou=${carregar} />`}
+  </div>`;
+}
+
+function LeadDetalhe({ lead, et, eq, gestor, perfil, nomeDe, onFechar, onMudou }) {
+  const [l, setL] = useState(lead); const [ativ, setAtiv] = useState(null); const [nota, setNota] = useState(''); const [valor, setValor] = useState(lead.valor ?? '');
+  const carregarAtiv = () => sb.from('crm_atividades').select('*').eq('lead_id', lead.id).order('criado_em', { ascending: false }).then(r => setAtiv(r.data || []));
+  useEffect(() => { carregarAtiv(); }, [lead.id]);
+  const salvar = async (campos, msg) => {
+    const r = await sb.from('crm_leads').update(campos).eq('id', l.id).select().single();
+    if (ok(r, msg)) { setL(r.data); carregarAtiv(); onMudou(); }
+  };
+  const addNota = async (texto, tipo = 'nota') => {
+    if (!texto.trim()) return;
+    if (ok(await sb.from('crm_atividades').insert({ lead_id: l.id, autor_id: perfil.id, tipo, texto: texto.trim() }))) { setNota(''); carregarAtiv(); }
+  };
+  const excluir = async () => { if (!confirm('Excluir este lead e todo o histórico dele?')) return; if (ok(await sb.from('crm_leads').delete().eq('id', l.id), 'Lead excluído')) { onMudou(); onFechar(); } };
+  const wa = linkWa(l.telefone);
+  const campos = [['Empresa', l.empresa], ['E-mail', l.email], ['Telefone', l.telefone], ['Interesse', l.interesse], ['Origem', l.origem], ['Página', l.pagina], ['Recebido em', dataHora(l.criado_em)],
+    ...Object.entries(l.dados || {}).filter(([, v]) => v)];
+  return html`<${Modal} titulo=${l.nome} onFechar=${onFechar}>
+    <div class="crm-det">
+      <div class="acoes crm-contato">
+        ${wa && html`<a class="btn crm-wa" href=${wa} target="_blank" rel="noopener" onClick=${() => addNota('Chamou no WhatsApp', 'contato')}>WhatsApp</a>`}
+        ${l.telefone && html`<a class="btn" href=${'tel:' + so(l.telefone)} onClick=${() => addNota('Ligou para o lead', 'contato')}>Ligar</a>`}
+        ${l.email && html`<a class="btn" href=${'mailto:' + l.email} onClick=${() => addNota('Enviou e-mail', 'contato')}>E-mail</a>`}
+      </div>
+      <div class="crm-det-grid">
+        <div class="campo"><label for="crm-et">Etapa</label><select id="crm-et" value=${l.etapa_id || ''} onChange=${e => salvar({ etapa_id: e.target.value }, 'Etapa atualizada')}>${et.map(x => html`<option value=${x.id}>${x.nome}</option>`)}</select></div>
+        <div class="campo"><label for="crm-resp">Responsável</label>${gestor
+          ? html`<select id="crm-resp" value=${l.responsavel_id || ''} onChange=${e => salvar({ responsavel_id: e.target.value || null }, 'Responsável atualizado')}><option value="">Sem responsável</option>${eq.map(p => html`<option value=${p.id}>${p.nome || p.login}</option>`)}</select>`
+          : html`<input id="crm-resp" value=${nomeDe(l.responsavel_id) || '—'} disabled />`}</div>
+        <div class="campo"><label for="crm-valor">Valor do negócio (R$)</label><input id="crm-valor" type="number" step="0.01" value=${valor} onInput=${e => setValor(e.target.value)} onBlur=${() => String(valor) !== String(l.valor ?? '') && salvar({ valor: num(valor) }, 'Valor salvo')} /></div>
+      </div>
+      <section class="card crm-dados"><h3>Dados do formulário</h3>
+        <div class="lista">${campos.filter(([, v]) => v).map(([k, v]) => html`<div><span>${k}</span><b>${k === 'Página' ? html`<a href=${v} target="_blank" rel="noopener">${String(v).replace(/^https?:\/\//, '')}</a>` : v}</b></div>`)}</div>
+        ${l.mensagem && html`<p class="crm-msg">${l.mensagem}</p>`}</section>
+      <section><h3>Histórico</h3>
+        <div class="crm-nota"><textarea placeholder="Registrar uma anotação (ligação, visita, orçamento enviado…)" value=${nota} onInput=${e => setNota(e.target.value)} aria-label="Nova anotação"></textarea>
+          <button class="btn pri crm-pri" onClick=${() => addNota(nota)} disabled=${!nota.trim()}>Salvar anotação</button></div>
+        ${!ativ ? html`<${Carregando} />` : html`<ol class="crm-linha">${ativ.map(a => html`<li class=${'t-' + a.tipo}><p>${a.texto}</p><span class="sub">${dataHora(a.criado_em)}${a.autor_id ? ' · ' + (nomeDe(a.autor_id) || 'Agência Baraúna') : ''}</span></li>`)}</ol>`}</section>
+      ${gestor && html`<div class="acoes" style="justify-content:flex-end"><button class="btn pq perigo" onClick=${excluir}>Excluir lead</button></div>`}
+    </div><//>`;
+}
+
+function CrmConfig({ cli, et, eq, leads, agencia, onFechar, onMudou }) {
+  const [aba, setAba] = useState('etapas'); const [nova, setNova] = useState('');
+  const upd = async (id, campos) => { if (ok(await sb.from('crm_etapas').update(campos).eq('id', id))) onMudou(); };
+  const trocar = async (i, j) => { const a = et[i], b = et[j]; await sb.from('crm_etapas').update({ ordem: j + 1 }).eq('id', a.id); await sb.from('crm_etapas').update({ ordem: i + 1 }).eq('id', b.id); onMudou(); };
+  const add = async () => { if (!nova.trim()) return; if (ok(await sb.from('crm_etapas').insert({ cliente_id: cli.id, nome: nova.trim(), ordem: et.length + 1, cor: '#5A6873' }), 'Etapa criada')) { setNova(''); onMudou(); } };
+  const del = async e => {
+    const n = leads.filter(l => l.etapa_id === e.id).length;
+    if (n) return toast('Mova os ' + n + ' lead(s) desta etapa antes de excluir', 'erro');
+    if (confirm('Excluir a etapa "' + e.nome + '"?') && ok(await sb.from('crm_etapas').delete().eq('id', e.id), 'Etapa excluída')) onMudou();
+  };
+  const membro = async (p, campos) => {
+    const r = await sb.from('crm_membros').upsert({ perfil_id: p.id, cliente_id: cli.id, papel: p.papel || 'executivo', recebe_leads: p.recebe_leads ?? true, ativo: p.ativo ?? true, ...campos });
+    if (ok(r, 'Equipe atualizada')) onMudou();
+  };
+  return html`<${Modal} titulo="Configurar CRM" onFechar=${onFechar}>
+    <div class="tabs" role="group" aria-label="Configurações">${[['etapas', 'Etapas'], ['equipe', 'Equipe de vendas'], ['emails', 'E-mails automáticos']].map(([k, t]) => html`<button class=${aba === k ? 'on' : ''} onClick=${() => setAba(k)}>${t}</button>`)}</div>
+    ${aba === 'emails' ? html`<${CrmSequencias} cli=${cli} et=${et} />` : aba === 'etapas' ? html`<p class="sub" style="margin:0">A primeira etapa recebe os leads novos. Etapas do tipo "Ganho" contam como negócio fechado.</p>
+      <div class="crm-etapas">${et.map((e, i) => html`<div class="crm-etapa">
+        <input type="color" value=${e.cor} onChange=${ev => upd(e.id, { cor: ev.target.value })} aria-label=${'Cor da etapa ' + e.nome} />
+        <input value=${e.nome} onBlur=${ev => ev.target.value.trim() && ev.target.value !== e.nome && upd(e.id, { nome: ev.target.value.trim() })} aria-label="Nome da etapa" />
+        <select value=${e.tipo} onChange=${ev => upd(e.id, { tipo: ev.target.value })} aria-label="Tipo da etapa">${TIPO_ETAPA.map(([k, t]) => html`<option value=${k}>${t}</option>`)}</select>
+        <${BtnsLinha} onCima=${i > 0 ? () => trocar(i, i - 1) : null} onBaixo=${i < et.length - 1 ? () => trocar(i, i + 1) : null} onExcluir=${() => del(e)} /></div>`)}</div>
+      <div class="acoes"><input value=${nova} onInput=${e => setNova(e.target.value)} placeholder="Nova etapa (ex.: Visita técnica)" aria-label="Nome da nova etapa" style="flex:1" /><button class="btn pri" onClick=${add}>Adicionar</button></div>`
+    : html`<p class="sub" style="margin:0"><b>Gestor</b> vê todos os leads e configura o CRM. <b>Executivo</b> vê só os leads dele. Os leads novos são distribuídos em rodízio entre quem está marcado em "Recebe leads".</p>
+      ${!eq.length ? html`<p class="vazio">Nenhum usuário com acesso. ${agencia ? 'Crie os acessos abaixo.' : 'Peça à Agência Baraúna os acessos da sua equipe.'}</p>` : html`<div class="tabela"><table><thead><tr><th>Pessoa</th><th>Papel</th><th>Recebe leads</th><th>Ativo</th></tr></thead><tbody>
+        ${eq.map(p => html`<tr><td><b>${p.nome || p.login}</b><br /><span class="sub">${p.login}</span></td>
+          <td><select value=${p.papel || 'gestor'} onChange=${e => membro(p, { papel: e.target.value })} aria-label="Papel">${[['gestor', 'Gestor'], ['executivo', 'Executivo']].map(([k, t]) => html`<option value=${k}>${t}</option>`)}</select></td>
+          <td><input type="checkbox" checked=${!!p.recebe_leads} onChange=${e => membro(p, { recebe_leads: e.target.checked })} aria-label="Recebe leads" /></td>
+          <td><input type="checkbox" checked=${p.ativo !== false} onChange=${e => membro(p, { ativo: e.target.checked })} aria-label="Ativo" /></td></tr>`)}</tbody></table></div>`}`}
+  <//>`;
+}
+
+// sequências de e-mail por etapa (o envio é feito pelo servidor do cliente, com o remetente dele)
+const VARS_EMAIL = ['primeiro_nome', 'nome', 'empresa', 'interesse', 'responsavel'];
+const ST_ENVIO = { agendado: ['Agendado', ''], enviando: ['Enviando', 'warn'], enviado: ['Enviado', 'ok'], erro: ['Falhou', 'bad'], cancelado: ['Cancelado', ''] };
+function CrmSequencias({ cli, et }) {
+  const [seqs, setSeqs] = useState(null); const [envios, setEnvios] = useState([]); const [passo, setPasso] = useState(null);
+  const carregar = async () => {
+    const [s, e] = await Promise.all([
+      sb.from('crm_sequencias').select('*, crm_sequencia_passos(*)').eq('cliente_id', cli.id).order('criado_em'),
+      sb.from('crm_envios').select('id,status,agendado_para,enviado_em,assunto,erro,crm_leads(nome,email)').eq('cliente_id', cli.id).order('agendado_para', { ascending: false }).limit(30)]);
+    setSeqs(s.data || []); setEnvios(e.data || []);
+  };
+  useEffect(() => { carregar(); }, [cli.id]);
+  if (!seqs) return html`<${Carregando} />`;
+  const criar = async e => { if (ok(await sb.from('crm_sequencias').insert({ cliente_id: cli.id, etapa_id: e.id, nome: 'Sequência – ' + e.nome }), 'Sequência criada')) carregar(); };
+  const upd = async (id, campos, msg) => { if (ok(await sb.from('crm_sequencias').update(campos).eq('id', id), msg)) carregar(); };
+  const delSeq = async s => { if (confirm('Excluir a sequência "' + s.nome + '" e os e-mails dela?') && ok(await sb.from('crm_sequencias').delete().eq('id', s.id), 'Sequência excluída')) carregar(); };
+  const salvarPasso = async v => {
+    const d = { dias: Math.max(0, parseInt(v.dias) || 0), assunto: v.assunto, corpo: v.corpo };
+    const r = v.id ? await sb.from('crm_sequencia_passos').update(d).eq('id', v.id) : await sb.from('crm_sequencia_passos').insert({ ...d, sequencia_id: v.sequencia_id, ordem: v.ordem });
+    if (!ok(r, 'E-mail salvo')) return false; carregar();
+  };
+  const delPasso = async p => { if (confirm('Excluir o e-mail "' + p.assunto + '"?') && ok(await sb.from('crm_sequencia_passos').delete().eq('id', p.id), 'E-mail excluído')) carregar(); };
+  const cancelar = async e => { if (ok(await sb.from('crm_envios').update({ status: 'cancelado' }).eq('id', e.id), 'Envio cancelado')) carregar(); };
+  return html`<p class="sub" style="margin:0">Quando um lead com e-mail entra numa etapa, os e-mails da sequência dela são agendados (dia 0 = na hora). Se o lead sair da etapa, os que faltam são cancelados.
+      O envio sai do <b>servidor e do e-mail de ${cli.nome_empresa}</b>, nunca da agência. Variáveis: ${VARS_EMAIL.map(v => html`<code>{{${v}}}</code> `)}</p>
+    ${et.filter(e => e.tipo !== 'perdido' || seqs.some(s => s.etapa_id === e.id)).map(e => {
+      const daEtapa = seqs.filter(s => s.etapa_id === e.id);
+      return html`<section class="crm-seq"><header><span><i class="crm-bol" style=${'background:' + e.cor}></i><b>${e.nome}</b></span>
+          ${!daEtapa.length && html`<button class="btn pq" onClick=${() => criar(e)}>Criar sequência</button>`}</header>
+        ${daEtapa.map(s => { const ps = [...(s.crm_sequencia_passos || [])].sort((a, b) => a.dias - b.dias || a.ordem - b.ordem);
+          return html`<div class="crm-seq-corpo">
+            <div class="acoes" style="align-items:center">
+              <label class="chk"><input type="checkbox" checked=${s.ativo} onChange=${ev => upd(s.id, { ativo: ev.target.checked }, ev.target.checked ? 'Sequência ligada' : 'Sequência pausada')} />${s.ativo ? 'Ligada' : 'Pausada'}</label>
+              <button class="btn pq perigo" style="margin-left:auto" onClick=${() => delSeq(s)}>Excluir</button></div>
+            ${ps.length ? html`<ol class="crm-passos">${ps.map(p => html`<li><span class="crm-dia">${p.dias === 0 ? 'Na hora' : 'Dia ' + p.dias}</span>
+                <button class="crm-passo" onClick=${() => setPasso(p)}><b>${p.assunto}</b><span class="sub">${p.corpo.slice(0, 110)}${p.corpo.length > 110 ? '…' : ''}</span></button>
+                <${BtnsLinha} onExcluir=${() => delPasso(p)} /></li>`)}</ol>` : html`<p class="vazio" style="padding:4px 0">Nenhum e-mail nesta sequência.</p>`}
+            <button class="btn pq" onClick=${() => setPasso({ sequencia_id: s.id, ordem: ps.length + 1, dias: ps.length ? ps[ps.length - 1].dias + 3 : 0, assunto: '', corpo: 'Olá, {{primeiro_nome}}!\n\n' })}>Adicionar e-mail</button></div>`; })}
+      </section>`; })}
+    ${envios.length > 0 && html`<section><h3>Últimos envios</h3><div class="tabela"><table><thead><tr><th>Lead</th><th>E-mail</th><th>Quando</th><th>Situação</th><th></th></tr></thead><tbody>
+      ${envios.map(e => html`<tr><td>${e.crm_leads?.nome}<br /><span class="sub">${e.crm_leads?.email}</span></td><td>${e.assunto}</td><td>${dataHora(e.enviado_em || e.agendado_para)}</td>
+        <td><${Pill} k=${ST_ENVIO[e.status][1]}>${ST_ENVIO[e.status][0]}<//>${e.erro && html`<div class="sub">${e.erro}</div>`}</td>
+        <td>${e.status === 'agendado' && html`<button class="btn pq" onClick=${() => cancelar(e)}>Cancelar</button>`}</td></tr>`)}</tbody></table></div></section>`}
+    ${passo && html`<${FormModal} titulo=${passo.id ? 'Editar e-mail' : 'Novo e-mail da sequência'} inicial=${passo} onFechar=${() => setPasso(null)} onSalvar=${salvarPasso}
+      antes=${html`<p class="sub" style="margin:0">Escreva como um e-mail normal. Separe parágrafos com uma linha em branco. Links viram clicáveis. O logo e o rodapé com "não quero mais receber" entram sozinhos.</p>`}
+      campos=${[{ n: 'dias', l: 'Enviar quantos dias depois de entrar na etapa', tipo: 'number', obrig: true, ajuda: '0 = assim que o lead entrar na etapa' }, { n: 'assunto', l: 'Assunto', obrig: true, ph: 'Ex.: {{primeiro_nome}}, recebemos seu contato' }, { n: 'corpo', l: 'Texto do e-mail', tipo: 'area', obrig: true }]} />`}`;
+}
+
+// equipe da agência: escolhe o cliente, ativa o CRM e acompanha
+function CrmClientes({ perfil }) {
+  const [cls, setCls] = useState(null); const [cid, setCid] = useState(localStorage.getItem('crm_cli') || ''); const [acesso, setAcesso] = useState(false); const [ed, setEd] = useState(false);
+  const carregar = () => sb.from('clientes').select('id,nome_empresa,status,crm_ativo,crm_token,marca_cor,marca_logo_url').order('nome_empresa').then(r => setCls(r.data || []));
+  useEffect(() => { carregar(); }, []);
+  if (!cls) return html`<${Carregando} />`;
+  const cli = cls.find(c => c.id === cid);
+  const escolher = v => { setCid(v); try { localStorage.setItem('crm_cli', v); } catch { } };
+  const snippet = cli && cli.crm_token ? `POST ${SB_URL}/functions/v1/crm-lead\nContent-Type: application/json\n{"token":"${cli.crm_token}","nome":"…","email":"…","telefone":"…","empresa":"…","interesse":"…","mensagem":"…","origem":"Site","pagina":"…"}` : '';
+  return html`<${Topo} titulo="CRM dos clientes" sub="Kanban de leads de cada cliente. O cliente acessa pela aba Leads do portal.">
+      <select value=${cid} onChange=${e => escolher(e.target.value)} aria-label="Cliente"><option value="">Escolha o cliente…</option>${cls.map(c => html`<option value=${c.id}>${c.nome_empresa}${c.crm_ativo ? ' · CRM ativo' : ''}</option>`)}</select><//>
+    ${!cli ? html`<p class="vazio">Escolha um cliente para ver o CRM dele.</p>`
+    : !cli.crm_ativo ? html`<section class="card"><h2>CRM desativado para ${cli.nome_empresa}</h2><p class="sub">Ao ativar, o cliente ganha a aba Leads no portal com as etapas padrão (que ele pode personalizar) e um token para ligar os formulários do site.</p>
+        <div class="acoes"><button class="btn pri" onClick=${async () => { if (ok(await sb.from('clientes').update({ crm_ativo: true }).eq('id', cli.id), 'CRM ativado')) carregar(); }}>Ativar CRM</button></div></section>`
+    : html`<section class="card crm-admin"><div class="acoes" style="justify-content:space-between;align-items:center">
+          <div class="acoes" style="align-items:center">${cli.marca_logo_url && html`<img src=${cli.marca_logo_url} alt="" style="height:36px" />`}<b>${cli.nome_empresa}</b></div>
+          <div class="acoes"><button class="btn" onClick=${() => setEd(true)}>Marca e integração</button><button class="btn" onClick=${() => setAcesso(true)}>Criar acesso de vendedor</button></div></div></section>
+      <${CrmLeads} key=${cli.id} cli=${cli} agencia=${true} perfil=${perfil} />`}
+    ${acesso && html`<${CriarAcesso} cliente=${{ ...cli, jaTem: true }} onFechar=${() => setAcesso(false)} />`}
+    ${ed && html`<${FormModal} titulo=${'Marca e integração – ' + cli.nome_empresa} inicial=${cli} onFechar=${() => setEd(false)}
+      antes=${html`<div class="card" style="background:var(--soft)"><b>Ligar formulários ao CRM</b><p class="sub" style="margin:4px 0">Os formulários do site enviam para:</p><pre class="crm-pre">${snippet}</pre><button type="button" class="btn pq" onClick=${() => copiar(snippet)}>Copiar</button></div>`}
+      campos=${[{ n: 'marca_cor', l: 'Cor principal do cliente', ph: '#23426B', ajuda: 'Usada nos botões e destaques do CRM.' }, { n: 'marca_logo_url', l: 'Endereço do logo do cliente', ph: 'https://…/logo.png' }, { n: 'crm_ativo', l: 'CRM ativo', tipo: 'bool' }]}
+      onSalvar=${async v => { const r = await sb.from('clientes').update({ marca_cor: v.marca_cor || null, marca_logo_url: v.marca_logo_url || null, crm_ativo: !!v.crm_ativo }).eq('id', cli.id); if (!ok(r, 'Salvo')) return false; carregar(); }} />`}`;
+}
+
 // ---------- portal do cliente
 
 const NOVOS_ACESSOS = ['acesso_credencial', 'acesso_admin', 'dominio'];
@@ -1375,8 +1605,8 @@ function Portal({ perfil, rota }) {
   const cid = perfil.cliente_id;
   const carregar = async () => {
     const hoje = new Date().toISOString();
-    const [cli, onb, posts, props, conts, cobs, reusF, reusP, nfs, sols, camps, cmet, rmet, tars, ents, cals] = await Promise.all([
-      sb.from('clientes').select('nome_empresa').eq('id', cid).single(),
+    const [cli, onb, posts, props, conts, cobs, reusF, reusP, nfs, sols, camps, cmet, rmet, tars, ents, cals, mem] = await Promise.all([
+      sb.from('clientes').select('nome_empresa,crm_ativo,marca_cor,marca_logo_url').eq('id', cid).single(),
       sb.from('onboarding_itens').select('*').order('ordem'),
       sb.from('posts').select('*').neq('status', 'rascunho').order('data_publicacao'),
       sb.from('propostas').select('id,titulo,status,token_publico').order('criado_em', { ascending: false }),
@@ -1391,18 +1621,22 @@ function Portal({ perfil, rota }) {
       sb.from('redes_metricas').select('*').order('mes'),
       sb.from('tarefas').select('id,titulo,status,prazo,origem_reuniao_id'),
       sb.from('entregas').select('id,titulo,status,versao'),
-      sb.from('calendarios').select('id,mes,prazo_aprovacao,status').order('mes')]);
+      sb.from('calendarios').select('id,mes,prazo_aprovacao,status').order('mes'),
+      sb.from('crm_membros').select('papel,ativo').eq('perfil_id', perfil.id).maybeSingle()]);
     setD({ cli: cli.data, onb: onb.data || [], posts: posts.data || [], props: props.data || [], conts: conts.data || [], cobs: cobs.data || [], reusF: reusF.data || [], reusP: reusP.data || [],
-      nfs: nfs.data || [], sols: sols.data || [], camps: camps.data || [], cmet: cmet.data || [], rmet: rmet.data || [], tars: tars.data || [], ents: ents.data || [], cals: cals.data || [] });
+      nfs: nfs.data || [], sols: sols.data || [], camps: camps.data || [], cmet: cmet.data || [], rmet: rmet.data || [], tars: tars.data || [], ents: ents.data || [], cals: cals.data || [], mem: mem.data });
   };
   useEffect(() => { carregar(); }, []);
   if (!d) return html`<${Carregando} />`;
   const meus = d.onb.filter(i => i.responsavel === 'cliente'); const feitos = meus.filter(i => i.concluido).length;
   const onbAberto = meus.length > 0 && feitos < meus.length;
-  const abas = [...ABAS_PORTAL.slice(0, 1), ...(d.onb.length ? [['/primeiros-passos', 'Projeto']] : []), ...ABAS_PORTAL.slice(1)];
-  const atual = abas.some(a => a[0] === rota) ? rota : '/';
+  const crm = !!d.cli?.crm_ativo && d.mem?.ativo !== false; const executivo = crm && d.mem?.papel === 'executivo';
+  const abas = executivo ? [['/leads', 'Leads']] : [...ABAS_PORTAL.slice(0, 1), ...(crm ? [['/leads', 'Leads']] : []), ...(d.onb.length ? [['/primeiros-passos', 'Projeto']] : []), ...ABAS_PORTAL.slice(1)];
+  const atual = abas.some(a => a[0] === rota) ? rota : abas[0][0];
   let corpo;
-  if (rota.startsWith('/contrato/')) corpo = html`<${PortalContrato} id=${rota.split('/')[2]} perfil=${perfil} onMudou=${carregar} />`;
+  if (atual === '/leads') corpo = html`<${CrmLeads} cli=${{ ...d.cli, id: cid }} agencia=${false} perfil=${perfil} />`;
+  else if (executivo) corpo = null;
+  else if (rota.startsWith('/contrato/')) corpo = html`<${PortalContrato} id=${rota.split('/')[2]} perfil=${perfil} onMudou=${carregar} />`;
   else if (atual === '/aprovacoes') corpo = html`<${PortalAprovacoes} cid=${cid} onMudou=${carregar} />`;
   else if (atual === '/calendario') corpo = html`<${CalendarioCliente} cid=${cid} onMudou=${carregar} legado=${html`<${PortalCalendario} posts=${d.posts.filter(p => !p.calendario_id)} onMudou=${carregar} />`} />`;
   else if (atual === '/solicitacoes') corpo = html`<${PortalSolicitacoes} sols=${d.sols} cid=${cid} onMudou=${carregar} />`;
@@ -1412,7 +1646,7 @@ function Portal({ perfil, rota }) {
   else if (atual === '/primeiros-passos') corpo = html`<${PortalOnboarding} d=${d} meus=${meus} feitos=${feitos} cid=${cid} onMudou=${carregar} />`;
   else corpo = html`<${PortalInicio} d=${d} perfil=${perfil} meus=${meus} feitos=${feitos} onbAberto=${onbAberto} />`;
   return html`<div>
-    <header class="portal-topo"><${Logo} /><div class="acoes"><span>${d.cli?.nome_empresa}</span><button class="btn pq" onClick=${() => sb.auth.signOut()}>Sair</button></div></header>
+    <header class="portal-topo"><div class="marca-dupla"><${Logo} />${d.cli?.marca_logo_url && html`<span class="marca-x" aria-hidden="true">×</span><span class="marca-cli"><img src=${d.cli.marca_logo_url} alt=${d.cli.nome_empresa} /></span>`}</div><div class="acoes"><span>${d.cli?.nome_empresa}</span><button class="btn pq" onClick=${() => sb.auth.signOut()}>Sair</button></div></header>
     <nav class="portal-abas" aria-label="Seções do portal">${abas.map(([p, t]) => html`<a href=${'#' + p} class=${atual === p ? 'on' : ''}>${t}${p === '/primeiros-passos' && onbAberto ? ' •' : ''}</a>`)}</nav>
     <main class="portal">${corpo}</main></div>`;
 }

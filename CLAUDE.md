@@ -86,6 +86,20 @@ comentários e versões); **planos de anúncios** Google Ads e Meta Ads (ver aba
 - RLS: o cliente só vê posts de calendário `enviado|concluido` (`privado.post_visivel`), muda só o status (gatilho `proteger_post`) e insere
   comentários. O calendário vira `concluido` sozinho quando todos os posts estão aprovados. Posts antigos sem calendário seguem o fluxo antigo.
 
+## CRM dos clientes (leads do site) – `20261209140000_crm_clientes.sql` e `20261209170000_crm_equipe_sequencias.sql`
+- Equipe: Clientes → **CRM dos clientes** (`#/leads`): escolhe o cliente, ativa o CRM (cria 6 etapas padrão e `clientes.crm_token`),
+  define cor/logo (`marca_cor`, `marca_logo_url`) e cria acessos de vendedor (`CriarAcesso`, usuário `<slug>.<nome>`).
+- Portal: aba **Leads** quando `crm_ativo`; cabeçalho com identidade mista (logo Baraúna × logo do cliente) e cor do cliente em `--cli`.
+  `crm_membros`: gestor vê tudo e configura; executivo vê só os próprios leads e só a aba Leads; usuário do cliente sem linha = gestor;
+  membro desativado perde o acesso (`privado.crm_papel`). Rodízio de leads entre membros com `recebe_leads` (`crm_proximo_responsavel`).
+- Entrada de leads: Edge Function `crm-lead` (sem JWT; `token` no corpo ou header `x-crm-token`; honeypot `site`; 20/min por cliente;
+  campos extras vão para `dados`). Drilex: `enviar.php` do site posta no CRM além de mandar o e-mail para vendas@.
+- **E-mails automáticos por etapa** (`crm_sequencias`, `crm_sequencia_passos` com `dias` após entrar na etapa, `crm_envios`):
+  gatilho `crm_agendar_emails` agenda ao entrar na etapa e cancela os pendentes ao sair. **Nunca disparamos pela Baraúna:** o servidor do
+  cliente roda `integracoes/crm-email.php` (cron no cPanel, `mail()` com o remetente dele), que busca a fila na Edge Function `crm-email`
+  (`pendentes` / `resultado` / `sair`) com o token do cliente. Descadastro pelo link do rodapé no domínio do cliente (`crm-email.php?sair=`).
+  Variáveis: {{primeiro_nome}} {{nome}} {{empresa}} {{interesse}} {{responsavel}}. 3 tentativas com 1 h de intervalo.
+
 ## Automação do Claude (fila + rodadas às 8h, 13h e 16h) – `20261116150000_automacao_fila.sql`
 - Gatilhos no banco enchem `automacao_fila` sem custo de IA: `briefing` (item "Formulário de briefing" concluído/alterado pelo cliente;
   `ref_id` = cliente), `solicitacao_nova` (nova solicitação) e `solicitacao_resposta` (cliente respondeu depois que a última ação da
