@@ -130,6 +130,10 @@ Foco comercial (briefing): vendas diretas de treinamentos, consultoria/suporte e
 as implantações são vendidas pela Confience, e a dev4lab executa.
 
 ## Próximos trabalhos
+- Vercel (dez/2026): time agenciadigitalbarauna-8494 estourou o plano grátis em ISR Writes (202K/200K) por causa do projeto
+  `rotaleonida` (Next.js), que divide o time com o `barauna`; se o Vercel pausar o time, o painel cai junto. Resolver: reduzir ISR do
+  rotaleonida, movê-lo para outro time/conta ou fazer upgrade. Também: ajustar o projeto `barauna` (já ligado ao GitHub, branch `main`)
+  para servir `public/` e publicar por push.
 - dev4lab: corrigir o site para tráfego (formulário hoje é simulado e não envia; sem GA4/GTM/Ads; CSP bloqueia scripts do Google;
   domínio sem www não resolve; criar páginas por serviço; sitemap/robots; dados estruturados).
 - Drilex: evoluir a prévia do site com as respostas do cliente e depois construir o site real.
