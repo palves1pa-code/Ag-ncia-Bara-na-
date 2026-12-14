@@ -17,16 +17,18 @@ Produção: https://painel.agenciabarauna.com.br · Dono: Pedro Alves (CEO)
   `assinar-contrato`, `esqueci-senha` e `redefinir-senha` (sem JWT).
 - Storage: `painel` (público: app/styles versionados e logo da assinatura de e-mail), `previas` (público, nomes aleatórios),
   `notas`, `arquivos-clientes` (privados).
-- Hospedagem: **Vercel**, projeto `barauna` (time `agenciadigitalbarauna-8494`), domínio `painel.agenciabarauna.com.br`.
-  O Vercel serve só `index.html` e `preview.html`; o JS/CSS minificado (esbuild) vai para o bucket `painel`
-  como `app.<hash>.js` / `styles.<hash>.css` e o `index.html` de produção aponta para eles. Versão no ar: ver `docs/versao-publicada.txt`.
-- **Publicar** (o Claude faz sozinho, com o usuário dele):
+- Hospedagem: **Cloudflare Pages**, projeto `painel-barauna` (`painel-barauna.pages.dev`), domínio `painel.agenciabarauna.com.br`
+  (CNAME no DNS do registro.br → `painel-barauna.pages.dev`). Migrado do Vercel em 14/12/2026 depois que o time do Vercel foi pausado
+  por limite do plano grátis (o Vercel Hobby também não permite uso comercial). O Pages serve só `index.html` e `preview.html`;
+  o JS/CSS minificado (esbuild) vai para o bucket `painel` como `app.<hash>.js` / `styles.<hash>.css` e o `index.html` aponta para eles.
+  Versão no ar: ver `docs/versao-publicada.txt`.
+- **Publicar**:
   1. `esbuild public/app.js --minify --format=esm` e `esbuild public/styles.css --minify`; hash = 8 primeiros hex do sha256 de app+css.
-  2. Upload em `painel/app.<hash>.js` e `painel/styles.<hash>.css` logado como admin (política `painel_admin_publicar`:
-     só insere arquivos novos com esse padrão de nome; não sobrescreve nem apaga).
-  3. Deploy no Vercel (MCP `create_deployment`, `target: production`) com `index.html` (hashes novos) e `preview.html`.
+  2. Upload em `painel/app.<hash>.js` (content-type `text/javascript`) e `painel/styles.<hash>.css` (`text/css`) logado como admin
+     (política `painel_admin_publicar`: só insere arquivos novos com esse padrão de nome; não sobrescreve nem apaga).
+  3. Publicar `index.html` (hashes novos) e `preview.html` no Cloudflare Pages `painel-barauna` (pedir ao Pedro um token de API com
+     "Cloudflare Pages: Edit" de validade curta, ou ligar o repositório ao Pages).
   4. Testar `https://painel.agenciabarauna.com.br` logado e atualizar `docs/versao-publicada.txt`.
-  → Sugestão futura: ligar o repositório do GitHub ao Vercel e servir `public/` direto, aposentando o bucket `painel` para o app.
 - Migrações versionadas em `supabase/migrations/` (as anteriores a 15/11/2026 estão só no histórico do Supabase).
 
 ## Usuário do Claude no painel
@@ -130,11 +132,8 @@ Foco comercial (briefing): vendas diretas de treinamentos, consultoria/suporte e
 as implantações são vendidas pela Confience, e a dev4lab executa.
 
 ## Próximos trabalhos
-- Vercel (dez/2026): o time agenciadigitalbarauna-8494 passou do grátis em ISR Writes (202K/200K) por causa do `rotaleonida` (Next.js),
-  que divide o time com o `barauna`. A causa (milhares de páginas de item em ISR) já foi corrigida no rotaleonida em 07/12 (commit ae450c8:
-  páginas de item renderizadas no servidor + CDN por 1 dia; demais rotas estáticas com dynamicParams=false); o contador é do ciclo e
-  acumulou antes disso. Acompanhar no próximo ciclo. Pedro não quer upgrade. Também: ajustar o projeto `barauna` (já ligado ao GitHub,
-  branch `main`) para servir `public/` e publicar por push.
+- rotaleonida (Next.js, comercial) ia para uma conta nova do Vercel; alternativa grátis com uso comercial: Cloudflare Workers + OpenNext
+  (100 mil req/dia e 10 ms de CPU por requisição no grátis; pago US$ 5/mês). Pedro não quer upgrade do Vercel.
 - dev4lab: corrigir o site para tráfego (formulário hoje é simulado e não envia; sem GA4/GTM/Ads; CSP bloqueia scripts do Google;
   domínio sem www não resolve; criar páginas por serviço; sitemap/robots; dados estruturados).
 - Drilex: evoluir a prévia do site com as respostas do cliente e depois construir o site real.
