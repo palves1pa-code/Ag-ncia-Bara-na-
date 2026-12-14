@@ -19,15 +19,16 @@ Produção: https://painel.agenciabarauna.com.br · Dono: Pedro Alves (CEO)
   `notas`, `arquivos-clientes` (privados).
 - Hospedagem: **Cloudflare Pages**, projeto `painel-barauna` (`painel-barauna.pages.dev`), domínio `painel.agenciabarauna.com.br`
   (CNAME no DNS do registro.br → `painel-barauna.pages.dev`). Migrado do Vercel em 14/12/2026 depois que o time do Vercel foi pausado
-  por limite do plano grátis (o Vercel Hobby também não permite uso comercial). O Pages serve só `index.html` e `preview.html`;
+  por limite do plano grátis (o Vercel Hobby também não permite uso comercial). O Pages serve só `index.html` e `preview.html` (cópias exatas do que está no ar em `publicado/`);
   o JS/CSS minificado (esbuild) vai para o bucket `painel` como `app.<hash>.js` / `styles.<hash>.css` e o `index.html` aponta para eles.
   Versão no ar: ver `docs/versao-publicada.txt`.
 - **Publicar**:
   1. `esbuild public/app.js --minify --format=esm` e `esbuild public/styles.css --minify`; hash = 8 primeiros hex do sha256 de app+css.
   2. Upload em `painel/app.<hash>.js` (content-type `text/javascript`) e `painel/styles.<hash>.css` (`text/css`) logado como admin
      (política `painel_admin_publicar`: só insere arquivos novos com esse padrão de nome; não sobrescreve nem apaga).
-  3. Publicar `index.html` (hashes novos) e `preview.html` no Cloudflare Pages `painel-barauna` (pedir ao Pedro um token de API com
-     "Cloudflare Pages: Edit" de validade curta, ou ligar o repositório ao Pages).
+  3. Trocar o hash em `publicado/index.html` e publicar a pasta `publicado/` no Cloudflare Pages `painel-barauna` (pedir ao Pedro um
+     token de API com "Cloudflare Pages: Edit" de validade curta, ou ligar o repositório ao Pages com diretório de saída `publicado/`,
+     e aí o commit + push publicam sozinhos). Sem conector do Cloudflare nesta conta, o Claude não publica direto no Pages.
   4. Testar `https://painel.agenciabarauna.com.br` logado e atualizar `docs/versao-publicada.txt`.
 - Migrações versionadas em `supabase/migrations/` (as anteriores a 15/11/2026 estão só no histórico do Supabase).
 
